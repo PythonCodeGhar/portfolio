@@ -40,13 +40,14 @@ PROFILE = {
     "name": "Ankit Prajapati",
     "role": "AI Developer",
     "about": (
-        "I build Machine Learning, NLP, speech and computer-vision projects that turn raw text, "
+        "I build Machine Learning, NLP, speech, computer-vision and GenAI projects that turn raw text, "
         "audio and images into useful insights. Explore my live demos below: type "
-        "something, upload your voice or take a photo and watch the models work."
+        "something, upload your voice, take a photo or chat with my RAG assistant and watch the models work."
     ),
     "skills": [
         "Python", "Machine Learning", "NLP", "Speech / Audio", "Computer Vision",
         "Scikit-learn", "OpenCV", "Librosa", "Pandas", "NumPy", "Streamlit",
+        "RAG", "LangChain", "LangSmith", "GenAI", "FastAPI",
     ],
     "links": {
         "GitHub": "https://github.com/PythonCodeGhar",
@@ -245,7 +246,7 @@ def prob_bars(scores):
 def footer():
     st.markdown(
         f"<div class='footer'><span class='prompt'>&gt;</span> built by "
-        f"{html.escape(PROFILE['name'])} · python · scikit-learn · streamlit"
+        f"{html.escape(PROFILE['name'])} · python · scikit-learn · langchain · streamlit"
         "<span class='cursor'>▍</span></div>",
         unsafe_allow_html=True,
     )
@@ -585,6 +586,18 @@ hr { border-color: var(--line) !important; }
     text-align:center; font-size:16px; font-weight:700; color:#fff; line-height:1.3;
     text-shadow: 0 1px 4px rgba(0,0,0,.8);
 }
+
+/* ---------- Chat (RAG page) ---------- */
+[data-testid="stChatMessage"] {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 16px; margin-bottom: 10px;
+}
+[data-testid="stChatInput"] { border-radius: 14px; }
+.src-card {
+    padding: 10px 14px; margin: 8px 0; border-radius: 12px;
+    background: rgba(255,255,255,.04); border: 1px solid var(--line);
+}
+.src-card b { font: 600 12.5px var(--mono); color: var(--c2); }
+.src-card div { color: #b9bed8; font-size: 12.8px; line-height: 1.6; margin-top: 4px; }
 
 /* ---------- Streamlit widgets ---------- */
 .stButton > button, .stLinkButton > a {
@@ -2198,6 +2211,133 @@ def render_objects(p: dict):
 
 
 # =====================================================================
+# 6E. RAG CHATBOT PAGE  (question -> FastAPI -> LangChain + Gemini + FAISS)
+#     Backend code lives in rag_api.py (deployed on Render).
+#     LangSmith traces every request on the backend side.
+# =====================================================================
+
+RAG_DEFAULT_URL = "https://ragapi-1st-latest.onrender.com"
+RAG_TIMEOUT = 90   # Render free tier sleeps; the first call can take ~50 seconds
+
+
+def rag_api_url() -> str:
+    """Priority: env var -> .streamlit/secrets.toml -> default Render URL."""
+    url = os.getenv("RAG_API_URL")
+    if not url:
+        try:
+            url = st.secrets.get("RAG_API_URL")
+        except Exception:   # secrets.toml hi nahi hai
+            url = None
+    return (url or RAG_DEFAULT_URL).rstrip("/")
+
+
+def rag_ask(query: str) -> dict:
+    """Backend ko call karo. Purani API ({'answer': ...}) ke saath bhi chalta hai."""
+    r = requests.get(f"{rag_api_url()}/rag", params={"query": query}, timeout=RAG_TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+def rag_health():
+    try:
+        r = requests.get(f"{rag_api_url()}/health", timeout=RAG_TIMEOUT)
+        return r.json() if r.ok else None
+    except Exception:
+        return None
+
+
+def rag_ingest(name: str, data: bytes) -> dict:
+    r = requests.post(f"{rag_api_url()}/ingest", files={"file": (name, data)}, timeout=RAG_TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+def rag_sources_html(sources) -> str:
+    cards = []
+    for s in sources:
+        page = f" · page {s['page'] + 1}" if isinstance(s.get("page"), int) else ""
+        cards.append(
+            f"<div class='src-card'><b>{html.escape(str(s.get('source', 'unknown')))}{page}</b>"
+            f"<div>{html.escape(str(s.get('snippet', '')))}</div></div>"
+        )
+    return "".join(cards)
+
+
+def render_rag(p: dict):
+    page_hero(p)
+
+    if "rag_history" not in st.session_state:
+        st.session_state.rag_history = []
+
+    st.info(p["disclaimer"])
+    left, right = st.columns([3, 2], gap="large")
+
+    with right:
+        how_panel(p)
+
+        with st.expander("🔧 Backend status"):
+            if st.button("Check backend", key="rag_health_btn"):
+                with st.spinner("Waking up the server (can take about a minute)..."):
+                    info = rag_health()
+                if info:
+                    m1, m2 = st.columns(2)
+                    m1.metric("Indexed chunks", info.get("chunks", 0))
+                    m2.metric("LLM", info.get("model", "?"))
+                else:
+                    st.error("Backend is not reachable right now.")
+            st.caption(f"API: {rag_api_url()}")
+
+        with st.expander("📚 Add a document to the knowledge base"):
+            doc = st.file_uploader("TXT, MD or PDF", type=["txt", "md", "pdf"], key="rag_doc")
+            if doc and st.button("Add to knowledge base", key="rag_ingest_btn"):
+                try:
+                    with st.spinner("Embedding and indexing..."):
+                        res = rag_ingest(doc.name, doc.getvalue())
+                    st.success(f"Added {res.get('chunks_added', 0)} chunks from {doc.name}")
+                except Exception as e:
+                    st.error(f"Could not add the file: {e}")
+
+    with left:
+        st.markdown("##### 💬 Ask the knowledge base")
+
+        for msg in st.session_state.rag_history:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                if msg.get("sources"):
+                    with st.expander(f"📎 Sources ({len(msg['sources'])})"):
+                        st.markdown(rag_sources_html(msg["sources"]), unsafe_allow_html=True)
+                if msg.get("latency_ms") is not None:
+                    st.caption(f"⏱ {msg['latency_ms']} ms")
+
+        query = st.chat_input("Ask a question...")
+        if query:
+            st.session_state.rag_history.append({"role": "user", "content": query})
+            try:
+                with st.spinner("Retrieving and generating..."):
+                    data = rag_ask(query)
+                st.session_state.rag_history.append({
+                    "role": "assistant",
+                    "content": data.get("answer", "No answer returned."),
+                    "sources": data.get("sources", []),
+                    "latency_ms": data.get("latency_ms"),
+                })
+            except requests.Timeout:
+                st.session_state.rag_history.append({
+                    "role": "assistant",
+                    "content": "⚠️ The server took too long (it may be waking up). Please try again."})
+            except Exception as e:
+                st.session_state.rag_history.append({
+                    "role": "assistant", "content": f"⚠️ Request failed: {e}"})
+            st.rerun()
+
+        if st.session_state.rag_history and st.button("🧹 Clear chat", key="rag_clear"):
+            st.session_state.rag_history = []
+            st.rerun()
+
+    footer()
+
+
+# =====================================================================
 # 7. PROJECTS REGISTRY  (naya project yahan add karein)
 # =====================================================================
 
@@ -2421,6 +2561,30 @@ PROJECTS = {
         ],
     },
     # ----------------------------------------------------------------
+    "rag": {
+        "key": "rag",
+        "icon": "🧠",
+        "title": "RAG Chatbot (GenAI)",
+        "tagline": "Ask questions and get answers grounded in your own documents.",
+        "desc": "Retrieval-Augmented Generation with LangChain, Gemini and FAISS, served by a "
+                "FastAPI backend and traced end to end with LangSmith.",
+        "colors": ("#10b981", "#6366f1"),
+        "tags": ["RAG", "LangChain", "LangSmith", "GenAI", "FastAPI"],
+        "render": render_rag,
+        "files": {},
+        "required": [],   # model backend (Render) par hai, local file ki zarurat nahi
+        "disclaimer": "Answers come from the documents indexed in the backend. The model can still "
+                      "make mistakes, so check the sources shown under each answer. The first "
+                      "request may take about a minute while the free server wakes up.",
+        "how": [
+            "You type a question in the chat box.",
+            "FastAPI receives it and LangChain embeds the query.",
+            "FAISS retrieves the most relevant document chunks.",
+            "Gemini writes an answer using only those chunks.",
+            "LangSmith records every step as a trace for debugging.",
+        ],
+    },
+    # ----------------------------------------------------------------
     # NAYA PROJECT ADD KARNA HO TO IS TEMPLATE KO COPY KARO:
     #
     # "spam": {
@@ -2510,7 +2674,7 @@ def render_home():
     stats = [
         (f"{len(PROJECTS):02d}", "AI projects"),
         (f"{ready:02d}", "Live demos"),
-        ("03", "Text · Audio · Vision"),
+        ("04", "Text · Audio · Vision · GenAI"),
         ("100%", "Python stack"),
     ]
     st.markdown(
@@ -2565,7 +2729,7 @@ def render_home():
         st.markdown("<div style='height:14px'></div>", unsafe_allow_html=True)
 
     flow = [("01", "Data", "Collect & clean"), ("02", "Features", "Vectorize / extract"),
-            ("03", "Model", "Train & evaluate"), ("04", "Serve", "Streamlit interface"),
+            ("03", "Model", "Train & evaluate"), ("04", "Serve", "Streamlit + FastAPI"),
             ("05", "Demo", "Try it live")]
     st.markdown("<div class='section-title'><span class='mono'>//</span> How I ship a model</div>",
                 unsafe_allow_html=True)
