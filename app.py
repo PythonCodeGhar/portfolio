@@ -2565,7 +2565,7 @@ PROJECTS = {
         "key": "rag",
         "icon": "🧠",
         "title": "RAG Chatbot (GenAI)",
-        "tagline": "Ask questions and get answers grounded in your own documents.",
+        "tagline": "Ask questions Related BHARATIYA NYAYA SANHITA [ BNS ]",
         "desc": "Retrieval-Augmented Generation with LangChain, Gemini and FAISS, served by a "
                 "FastAPI backend and traced end to end with LangSmith.",
         "colors": ("#10b981", "#6366f1"),
