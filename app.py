@@ -47,7 +47,7 @@ PROFILE = {
     "skills": [
         "Python", "Machine Learning", "NLP", "Speech / Audio", "Computer Vision",
         "Scikit-learn", "OpenCV", "Librosa", "Pandas", "NumPy", "Streamlit",
-        "RAG", "LangChain", "LangSmith", "GenAI", "FastAPI",
+        "RAG", "LangChain", "LangSmith", "GenAI", "FastAPI", "SQL Agents", "Voice AI",
     ],
     "links": {
         "GitHub": "https://github.com/PythonCodeGhar",
@@ -2338,6 +2338,166 @@ def render_rag(p: dict):
 
 
 # =====================================================================
+# 6F. SQL VOICE AGENT PAGE  (ask your database in text or voice)
+#     Backend: separate FastAPI service on Render (POST /databases, /ask, /ask/voice).
+# =====================================================================
+
+SQL_DEFAULT_URL = "https://sql-agent-latest.onrender.com"
+SQL_TIMEOUT = 120   # Render free tier can take ~1 min to wake up
+SQL_GUARDRAILS = {
+    "basic": "Basic: mask email / phone",
+    "strict": "Strict: masking + read-only + SELECT only",
+    "off": "Off: no protection (can modify data)",
+}
+
+
+def sql_default_url() -> str:
+    """Priority: env var -> .streamlit/secrets.toml -> default Render URL."""
+    url = os.getenv("SQL_API_URL")
+    if not url:
+        try:
+            url = st.secrets.get("SQL_API_URL")
+        except Exception:   # secrets.toml hi nahi hai
+            url = None
+    return (url or SQL_DEFAULT_URL).rstrip("/")
+
+
+def sql_call(api_url: str, headers: dict, method: str, path: str, **kw):
+    """Backend call. Error par message dikhata hai aur None return karta hai."""
+    try:
+        r = requests.request(method, api_url + path, headers=headers, timeout=SQL_TIMEOUT, **kw)
+    except requests.RequestException as e:
+        st.error(f"Cannot reach API: {e}")
+        return None
+    if not r.ok:
+        try:
+            detail = r.json().get("detail", r.text)
+        except ValueError:
+            detail = r.text
+        st.error(f"{r.status_code}: {detail}")
+        return None
+    return r.json()
+
+
+def sql_handle(api_url, headers, db_id, guardrail, question=None, audio_bytes=None):
+    """Text ya voice backend ko bhejo aur chat me dono taraf ke messages jodo."""
+    msgs = st.session_state.sql_messages
+    if audio_bytes is not None:
+        with st.spinner("Transcribing and querying..."):
+            res = sql_call(
+                api_url, headers, "POST", "/ask/voice",
+                data={"db_id": db_id, "guardrail": guardrail},
+                files={"audio": ("question.wav", audio_bytes, "audio/wav")},
+            )
+        if not res:
+            return
+        question = res.get("transcript", "(voice)")
+        msgs.append({"role": "user", "content": f"🎙️ {question}"})
+    else:
+        msgs.append({"role": "user", "content": question})
+        with st.spinner("Thinking..."):
+            res = sql_call(api_url, headers, "POST", "/ask",
+                           json={"db_id": db_id, "question": question, "guardrail": guardrail})
+        if not res:
+            msgs.pop()   # fail hua to adhura user message hata do
+            return
+    answer = res.get("answer", "No answer returned.")
+    if res.get("exit"):
+        answer = "Okay, session ended. Ask something new anytime."
+    msgs.append({"role": "assistant", "content": answer})
+    st.rerun()
+
+
+def render_sqlagent(p: dict):
+    page_hero(p)
+
+    st.session_state.setdefault("sql_messages", [])
+    st.info(p["disclaimer"])
+    left, right = st.columns([3, 2], gap="large")
+
+    # Right column pehle bharte hain taaki left me latest settings mil jayein
+    with right:
+        how_panel(p)
+
+        with st.expander("⚙️ Connection, database & guardrail",
+                         expanded=not st.session_state.get("sql_db_id")):
+            api_url = st.text_input("API URL", sql_default_url(), key="sql_api_url").rstrip("/")
+            api_key = st.text_input("API key (if set on server)", type="password", key="sql_api_key")
+            headers = {"X-API-Key": api_key} if api_key else {}
+
+            if st.button("Check API", key="sql_check"):
+                with st.spinner("Waking up server (first call can take a minute)..."):
+                    res = sql_call(api_url, headers, "GET", "/health")
+                if res:
+                    st.success("API is online")
+
+            st.markdown("**Database**")
+            up = st.file_uploader("Upload SQLite .db", type=["db", "sqlite", "sqlite3"], key="sql_up")
+            if up and st.button("Upload database", key="sql_upload_btn"):
+                with st.spinner("Uploading..."):
+                    res = sql_call(api_url, headers, "POST", "/databases",
+                                   files={"file": (up.name, up.getvalue())})
+                if res:
+                    st.session_state.sql_db_id = res["db_id"]
+                    st.session_state.sql_messages = []
+                    st.success(f"Uploaded. db_id = {res['db_id']}")
+
+            if st.button("Refresh list", key="sql_refresh"):
+                res = sql_call(api_url, headers, "GET", "/databases")
+                st.session_state.sql_db_list = res["databases"] if res else []
+            db_list = list(st.session_state.get("sql_db_list", []))
+            current = st.session_state.get("sql_db_id")
+            if current and current not in db_list:
+                db_list = [current] + db_list
+            if db_list:
+                idx = db_list.index(current) if current in db_list else 0
+                st.session_state.sql_db_id = st.selectbox("Use database", db_list, index=idx)
+            else:
+                st.info("Upload a database or click Refresh list.")
+
+            guardrail = st.selectbox("Guardrail", list(SQL_GUARDRAILS),
+                                     format_func=SQL_GUARDRAILS.get, key="sql_guardrail")
+            if guardrail == "off":
+                st.warning("Guardrail off: the agent may change or expose data.")
+
+            if st.button("Clear chat", key="sql_clear"):
+                st.session_state.sql_messages = []
+                st.rerun()
+
+    with left:
+        db_id = st.session_state.get("sql_db_id")
+        st.markdown("##### 💬 Ask your database")
+
+        for m in st.session_state.sql_messages:
+            with st.chat_message(m["role"]):
+                st.markdown(m["content"])
+
+        if not db_id:
+            st.info("👉 Upload or select a database in the settings panel to start.")
+        else:
+            st.caption(f"Database: `{db_id}` · Guardrail: `{guardrail}`")
+            mode = st.radio("Input mode", ["Text", "Voice"], horizontal=True, key="sql_mode",
+                            label_visibility="collapsed")
+            if mode == "Voice":
+                if not hasattr(st, "audio_input"):
+                    st.warning("Voice recording needs a newer Streamlit. Run: pip install -U streamlit")
+                else:
+                    rec = st.audio_input("Record your question", key="sql_rec")
+                    if rec is not None:
+                        # audio_input reruns par value rakhta hai, isliye har recording sirf ek baar bhejo
+                        key = hash(rec.getvalue())
+                        if st.session_state.get("sql_last_audio") != key:
+                            st.session_state.sql_last_audio = key
+                            sql_handle(api_url, headers, db_id, guardrail, audio_bytes=rec.getvalue())
+            else:
+                q = st.chat_input("Ask about your data...")
+                if q:
+                    sql_handle(api_url, headers, db_id, guardrail, question=q)
+
+    footer()
+
+
+# =====================================================================
 # 7. PROJECTS REGISTRY  (naya project yahan add karein)
 # =====================================================================
 
@@ -2565,7 +2725,7 @@ PROJECTS = {
         "key": "rag",
         "icon": "🧠",
         "title": "RAG Chatbot (GenAI)",
-        "tagline": "Ask questions Related BHARATIYA NYAYA SANHITA [ BNS ]",
+        "tagline": "Ask questions and get answers grounded in your own documents.",
         "desc": "Retrieval-Augmented Generation with LangChain, Gemini and FAISS, served by a "
                 "FastAPI backend and traced end to end with LangSmith.",
         "colors": ("#10b981", "#6366f1"),
@@ -2582,6 +2742,30 @@ PROJECTS = {
             "FAISS retrieves the most relevant document chunks.",
             "Gemini writes an answer using only those chunks.",
             "LangSmith records every step as a trace for debugging.",
+        ],
+    },
+    # ----------------------------------------------------------------
+    "sqlagent": {
+        "key": "sqlagent",
+        "icon": "🗄️",
+        "title": "SQL Voice Agent",
+        "tagline": "Talk to your database in plain English, by typing or by voice.",
+        "desc": "Upload a SQLite database and ask questions in text or voice. An LLM agent turns "
+                "them into SQL, runs them behind selectable guardrails and answers in plain language.",
+        "colors": ("#0ea5e9", "#22c55e"),
+        "tags": ["LLM Agent", "SQL", "Voice AI", "FastAPI", "SQLite"],
+        "render": render_sqlagent,
+        "files": {},
+        "required": [],   # agent backend (Render) par hai, local file ki zarurat nahi
+        "disclaimer": "Use a sample database, not sensitive data. With the guardrail set to Off the "
+                      "agent can change or expose data, so keep Basic or Strict for normal use. "
+                      "The first request may take about a minute while the free server wakes up.",
+        "how": [
+            "Upload a SQLite database and pick a guardrail level.",
+            "Type a question or record it with your microphone.",
+            "Voice is transcribed, then the agent writes and runs the SQL.",
+            "Guardrails mask emails and phones or block anything except SELECT.",
+            "You get the answer in plain language in the chat.",
         ],
     },
     # ----------------------------------------------------------------
