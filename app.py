@@ -179,7 +179,7 @@ def page_hero(p: dict):
             <div class="scan"></div>
             <div class="page-icon">{p['icon']}</div>
             <div class="page-hero-text">
-                <div class="crumb">~/projects/{html.escape(p['key'])} <span class="cursor">▍</span></div>
+                <div class="crumb">~/projects/{html.escape(p['key'])}</div>
                 <h1>{html.escape(p['title'])}</h1>
                 <p>{html.escape(p['tagline'])}</p>
                 <div class="page-tags">{chips(p['tags'])}</div>
@@ -247,7 +247,7 @@ def footer():
     st.markdown(
         f"<div class='footer'><span class='prompt'>&gt;</span> built by "
         f"{html.escape(PROFILE['name'])} · python · scikit-learn · langchain · streamlit"
-        "<span class='cursor'>▍</span></div>",
+        "</div>",
         unsafe_allow_html=True,
     )
 
@@ -297,14 +297,11 @@ hr { border-color: var(--line) !important; }
 }
 
 .mono { font-family: var(--mono); }
-.cursor { color: var(--c2); animation: blink 1s step-end infinite; }
-@keyframes blink { 50% { opacity: 0; } }
 @keyframes pulse { 0%,100% { opacity:.35; transform: scale(.9); } 50% { opacity:1; transform: scale(1.25); } }
 @keyframes dash { to { stroke-dashoffset: -40; } }
 @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes scan { 0% { transform: translateX(-120%); } 100% { transform: translateX(520%); } }
 @keyframes typing { to { width: 100%; } }
-@keyframes caret { 50% { border-color: transparent; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Sidebar ---------- */
@@ -370,8 +367,7 @@ hr { border-color: var(--line) !important; }
 .hero-cmd { font: 500 14px var(--mono); color: var(--c2); margin-bottom: 14px; }
 .typing {
     display:inline-block; overflow:hidden; white-space:nowrap; vertical-align:bottom; width:0;
-    border-right: 2px solid var(--c2);
-    animation: typing 2.6s steps(30) .3s forwards, caret .8s step-end infinite;
+    animation: typing 2.6s steps(30) .3s forwards;
 }
 .hero-hi { font: 500 15px var(--mono); color: var(--muted); }
 .hero h1 {
