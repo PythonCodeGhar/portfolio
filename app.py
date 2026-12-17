@@ -16,7 +16,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
 
-# Auto-capture (live camera) ke liye:  pip install streamlit-webrtc av
+
 try:
     import av
     from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
@@ -27,10 +27,10 @@ except Exception:   # package install nahi hai -> baaki app chalta rahe
     WEBRTC_OK = False
 
 # =====================================================================
-# 1. SETTINGS  (yahan apni details badlein)
+# 1. SETTINGS  
 # =====================================================================
 
-BASE_DIR = Path(__file__).resolve().parent      # jis folder me app.py hai (GitHub / Streamlit Cloud par bhi)
+BASE_DIR = Path(__file__).resolve().parent     
 MODELS_DIR = BASE_DIR / "models"
 
 
@@ -71,8 +71,7 @@ HEADERS = {
     )
 }
 
-# NOTE: st.set_page_config() hamesha pehla Streamlit command hona chahiye,
-# isliye sidebar image ko iske baad rakha gaya hai.
+
 st.set_page_config(
     page_title=f"{PROFILE['name']} | AI Portfolio",
     layout="wide",
